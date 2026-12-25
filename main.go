@@ -30,6 +30,10 @@ func main() {
 	mode := flag.Arg(0)
 	fmtStr := flag.Arg(1)
 
+	// the current input line exactly as it was read, minus the line
+	// ending; only the format mode needs it (for %i)
+	var input string
+
 	procFn, ok := map[string]urlProc{
 		"keys":     keys,
 		"values":   values,
@@ -41,7 +45,9 @@ func main() {
 		"apex":     apexes,
 		"apexes":   apexes,
 		"json":     jsonFormat,
-		"format":   format,
+		"format": func(u *url.URL, f string) []string {
+			return formatInput(u, input, f)
+		},
 	}[mode]
 
 	if !ok {
@@ -55,13 +61,16 @@ func main() {
 
 	for {
 		line, err := reader.ReadString('\n')
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
+		if err != nil && err != io.EOF {
 			fmt.Fprintf(os.Stderr, "failed to read input: %s\n", err)
 			break
 		}
+		// at EOF there can still be a last line that has no newline
+		if line == "" {
+			break
+		}
+
+		input = strings.TrimRight(line, "\r\n")
 
 		u, err := parseURL(strings.TrimSpace(line))
 		if err != nil {
@@ -300,6 +309,14 @@ func paths(u *url.URL, f string) []string {
 // http://example.com/path and format string "%d%p"
 // it will return example.com/path
 func format(u *url.URL, f string) []string {
+	return formatInput(u, u.String(), f)
+}
+
+// formatInput is format with the original input line that u
+// was parsed from, which is what the %i directive outputs.
+// The line can't be recovered from u, because parsing may
+// add a scheme or change the encoding.
+func formatInput(u *url.URL, input string, f string) []string {
 	out := &bytes.Buffer{}
 
 	inFormat := false
@@ -406,6 +423,10 @@ func format(u *url.URL, f string) []string {
 		case 'a':
 			out.WriteString(format(u, "%u%@%d%:%P")[0])
 
+		// the raw input line, exactly as provided
+		case 'i':
+			out.WriteString(input)
+
 		// default to literal
 		default:
 			// output untouched
@@ -427,6 +448,14 @@ func extractFromDomain(u *url.URL, selection string) string {
 	hostname := strings.TrimRight(u.Hostname(), ".")
 	if hostname == "" || net.ParseIP(hostname) != nil {
 		return ""
+	}
+
+	// the rules are stored in punycode, so a Unicode name has to be looked
+	// up in that form or suffixes like 公司.cn are never matched
+	unicodeName := ""
+	if ascii, err := publicsuffix.ToASCII(strings.ToLower(hostname)); err == nil && !isASCII(hostname) {
+		unicodeName = strings.ToLower(hostname)
+		hostname = ascii
 	}
 
 	// Parse the domain using publicsuffix-go
@@ -453,6 +482,10 @@ func extractFromDomain(u *url.URL, selection string) string {
 
 	extendPseudoSuffix(domainName)
 
+	if unicodeName != "" {
+		restoreUnicode(domainName, unicodeName)
+	}
+
 	switch selection {
 	case "subdomain":
 		// TRD (Third-level domain) is the subdomain
@@ -466,6 +499,31 @@ func extractFromDomain(u *url.URL, selection string) string {
 	default:
 		return ""
 	}
+}
+
+// isASCII reports whether s has only ASCII characters.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// restoreUnicode replaces the punycode labels in d with the matching labels
+// of name, the Unicode hostname d was looked up from, so that the output has
+// the same characters as the input.
+func restoreUnicode(d *publicsuffix.DomainName, name string) {
+	labels := strings.Split(name, ".")
+	// the SLD is always the single label in front of the TLD
+	sld := len(labels) - strings.Count(d.TLD, ".") - 2
+	if sld < 0 {
+		return
+	}
+	d.TRD = strings.Join(labels[:sld], ".")
+	d.SLD = labels[sld]
+	d.TLD = strings.Join(labels[sld+1:], ".")
 }
 
 // plausibleTLD reports whether an unlisted TLD could exist: at least two
@@ -593,7 +651,8 @@ func init() {
 		h += "  %:  Inserts a colon if a port is specified\n"
 		h += "  %?  Inserts a question mark if a query string exists\n"
 		h += "  %#  Inserts a hash if a fragment exists\n"
-		h += "  %a  Authority (alias for %u%@%d%:%P)\n\n"
+		h += "  %a  Authority (alias for %u%@%d%:%P)\n"
+		h += "  %i  The raw input line, exactly as provided\n\n"
 
 		h += "Examples:\n"
 		h += "  cat urls.txt | unfurl keys\n"

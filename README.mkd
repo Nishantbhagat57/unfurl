@@ -153,6 +153,7 @@ The available format directives are:
 %?  Inserts a question mark if a query string exists
 %#  Inserts a hash if a fragment exists
 %a  Authority (alias for %u%@%d%:%P)
+%i  The raw input line, exactly as provided
 ```
 
 Any characters that don't match a format directive remain untouched:
@@ -161,6 +162,14 @@ Any characters that don't match a format directive remain untouched:
 ▶ cat urls.txt | unfurl -u format "%d (%s)"
 sub.example.com (https)
 example.net (http)
+```
+
+Use `%i` to keep the original input next to the parts you extract from it. It is output
+exactly as provided, so no scheme is added and nothing is re-encoded:
+
+```
+▶ echo 'sub.example.com/a b?id=1' | unfurl format "%d %i"
+sub.example.com sub.example.com/a b?id=1
 ```
 
 Note that if a URL does not include the data requested, there will be no output for that URL:
@@ -213,6 +222,7 @@ Format Directives:
   %?  Inserts a question mark if a query string exists
   %#  Inserts a hash if a fragment exists
   %a  Authority (alias for %u%@%d%:%P)
+  %i  The raw input line, exactly as provided
 
 Examples:
   cat urls.txt | unfurl keys

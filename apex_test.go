@@ -163,3 +163,34 @@ func TestParseURLHost(t *testing.T) {
 		}
 	}
 }
+
+func TestUnicodeSuffixes(t *testing.T) {
+	cases := []struct {
+		url  string
+		want string // subdomain|root|tld
+	}{
+		{"http://www.食狮.公司.cn/", "www|食狮|公司.cn"},
+		{"http://a.b.foo.aéroport.ci/", "a.b|foo|aéroport.ci"},
+		{"http://foo.aéroport.ci/", "|foo|aéroport.ci"},
+		{"http://WWW.FOO.AÉROPORT.CI./", "www|foo|aéroport.ci"},
+		// a suffix on its own has no apex, the same as co.uk
+		{"http://公司.cn/", "||"},
+		// single-label TLDs, and Unicode names on plain suffixes
+		{"http://www.食狮.中国/", "www|食狮|中国"},
+		{"http://www.münchen.co.uk/", "www|münchen|co.uk"},
+		{"http://bücher.github.io/", "|bücher|github.io"},
+		{"http://www.bücher.com.cr/", "www|bücher|com.cr"},
+		// punycode input stays punycode
+		{"http://www.xn--85x722f.xn--55qx5d.cn/", "www|xn--85x722f|xn--55qx5d.cn"},
+	}
+
+	for _, c := range cases {
+		u, err := parseURL(c.url)
+		if err != nil {
+			t.Fatalf("failed to parse %s: %s", c.url, err)
+		}
+		if got := format(u, "%S|%r|%t")[0]; got != c.want {
+			t.Errorf("want %s for %s; have %s", c.want, c.url, got)
+		}
+	}
+}
